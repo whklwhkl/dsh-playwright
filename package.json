@@ -21,7 +21,7 @@
     "playwright-core": "^1.62.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh": "^0.2.0-rc.2"
+    "@deepseek-ai/dsh": "^0.3.0-rc.2"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh": {
@@ -30,7 +30,7 @@
   },
   "engines": {
     "node": ">=18.0.0",
-    "dsh": "^0.2.0-rc.2"
+    "dsh": "^0.3.0-rc.2"
   },
   "keywords": [
     "deepseek-harness",
