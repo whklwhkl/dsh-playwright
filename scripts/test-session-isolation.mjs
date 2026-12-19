@@ -13,7 +13,11 @@
  *      displaced session re-picks a free/new tab on its next call;
  *   3. PW_BROWSER_SCOPE=shared restores the legacy one-browser-for-all;
  *   4. browser_status always names the calling session (short label from the
- *      real `session-<uuid>` id shape) and explains what the next action does.
+ *      real `session-<uuid>` id shape) and explains what the next action does;
+ *   5. dialogs are auto-dismissed by the plugin guard and recorded in status;
+ *   6. PW_IDLE_CLOSE_MINUTES reaps an idle LAUNCHED browser only — attached
+ *      browsers and the shared-scope fallback are never auto-closed;
+ *   7. PW_EXTRA_ARGS reaches the launched Chromium's command line.
  *
  * Run: node scripts/test-session-isolation.mjs
  * Reuses PW_CHROMIUM_PATH when set (system Chrome), otherwise needs a
@@ -237,6 +241,142 @@ function mount() {
   assert.equal(await call('eval', { expression: 'document.title' }, A), 'dlg')
   await teardown()
   console.log('PASS 5: JS dialogs are auto-dismissed by the plugin guard and shown in status')
+}
+
+// ── 6/7 共用：子进程场景跑器 ─────────────────────────────────────────────────
+// PW_* 常量在模块加载时读取，所以每个场景都要独立进程（同 PASS 3/4）。
+// 默认清掉会改变行为的宿主环境变量，场景需要的再显式传入。
+function spawnScenario(code, env = {}) {
+  return spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PW_CDP_ENDPOINT: '',
+      PW_CDP_PAGE: '',
+      PW_BROWSER_SCOPE: '',
+      PW_IDLE_CLOSE_MINUTES: '',
+      PW_EXTRA_ARGS: '',
+      ...env,
+    },
+  })
+}
+
+// 子进程里的插件挂载 + 调用助手（与 mount() 同构，但代码要以字符串进 -e）。
+// agent 必须按 id 缓存复用：sessionFor 拿 agent 对象本身当会话键，每次调用都
+// new 一个对象等于每个调用各开一个新浏览器（真实 DSH 里一个会话只有一个
+// 存活的 Agent 实例）。
+const scenarioBootstrap = `
+    import { apply } from ${JSON.stringify(new URL('../lib/index.js', import.meta.url).href)}
+    const tools = new Map()
+    apply({ tools: { register: (d) => tools.set(d.name, d) }, effect: () => () => {}, get: () => undefined })
+    const agents = new Map()
+    const mkAgent = (id) => {
+      if (!agents.has(id)) agents.set(id, { id, ctx: { effect: () => {} } })
+      return agents.get(id)
+    }
+    const call = (n, a = {}, agent) => tools.get('browser_' + n).execute(a, { agent: mkAgent(agent) })
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+    // 看门狗：任何场景挂住（比如忘了退出、连接没收尾）都 60s 后自杀，
+    // 让父进程拿到非零退出码而不是整个套件永久卡死。unref 不影响正常退出。
+    setTimeout(() => {
+      console.error('SCENARIO TIMEOUT (60s)')
+      process.exit(9)
+    }, 60000).unref()
+`
+
+// ── 6: PW_IDLE_CLOSE_MINUTES — idle reaper for LAUNCHED browsers only ───────
+{
+  // 6a: 自建实例闲置超阈值被自动关闭，下一次调用透明重启
+  const code =
+    scenarioBootstrap +
+    `
+    await call('open', { url: 'data:text/html,<title>idle</title>' }, 'session-idle1111')
+    console.log('OPENED:' + String(await call('status', {}, 'session-idle1111')).replace(/\\s*\\n\\s*/g, ' | '))
+    await sleep(4000)
+    console.log('AFTER_IDLE:' + String(await call('status', {}, 'session-idle1111')).replace(/\\s*\\n\\s*/g, ' | '))
+    console.log('RELAUNCH:' + String(await call('eval', { expression: '1+1' }, 'session-idle1111')))
+    // 收尾：断开浏览器传输让事件循环排空（不收尾的话 Playwright 的连接会拖住子进程不退出）
+    await call('close', {}, 'session-idle1111')
+    process.exit(0)
+  `
+  const r = spawnScenario(code, { PW_IDLE_CLOSE_MINUTES: '0.03' }) // 1.8s
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /OPENED:[^\n]*浏览器在线|OPENED:[^\n]*Browser online/, 'browser is online right after open')
+  assert.match(r.stdout, /AFTER_IDLE:[^\n]*(?:未打开|not open)/, 'idle browser must be auto-closed past the threshold')
+  assert.match(r.stdout, /RELAUNCH:2/, 'next call must transparently relaunch and work')
+  console.log('PASS 6a: idle LAUNCHED browser is auto-closed after PW_IDLE_CLOSE_MINUTES, relaunch is transparent')
+}
+{
+  // 6b: 挂载模式绝不自动关（红线）——阈值过后用户浏览器必须仍然在线
+  const code =
+    scenarioBootstrap +
+    `
+    import { chromium } from 'playwright-core'
+    const shared = await chromium.launch({
+      headless: true,
+      executablePath: process.env.PW_CHROMIUM_PATH || undefined,
+      args: ['--no-sandbox', '--remote-debugging-port=9445'],
+    })
+    await shared.newPage()
+    try {
+      await call('attach', { endpoint: 'http://127.0.0.1:9445' }, 'session-attach2222')
+      await call('open', { url: 'data:text/html,<title>attached</title>' }, 'session-attach2222')
+      await sleep(4000)
+      const st = String(await call('status', {}, 'session-attach2222')).replace(/\\s*\\n\\s*/g, ' | ')
+      const title = await call('eval', { expression: 'document.title' }, 'session-attach2222')
+      console.log('STILL:' + st + ' | title=' + title + ' | userBrowserAlive=' + shared.isConnected())
+      await call('close', {}, 'session-attach2222')
+    } finally {
+      await shared.close()
+    }
+    process.exit(0)
+  `
+  const r = spawnScenario(code, { PW_IDLE_CLOSE_MINUTES: '0.03' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /STILL:[^\n]*(?:浏览器在线|Browser online)/, 'attached browser must stay online past the idle threshold')
+  assert.match(r.stdout, /STILL:[^\n]*title=attached/, 'attached tab must keep working')
+  assert.match(r.stdout, /userBrowserAlive=true/, "attached-mode disposal/reaper must NOT close the user's browser")
+  console.log('PASS 6b: attached browsers are never auto-closed by the idle reaper')
+}
+{
+  // 6c: PW_BROWSER_SCOPE=shared 回退模式不启用回收（红线）——阈值过后共享
+  // 浏览器必须还是原来那个实例（marker 还在；若被误关重启，marker 必丢）
+  const code =
+    scenarioBootstrap +
+    `
+    await call('open', { url: 'data:text/html,<title>shared</title>' }, 'session-shared3333')
+    await call('eval', { expression: "window.__marker = 'S'" }, 'session-shared3333')
+    await sleep(4000)
+    const seen = await call('eval', { expression: 'String(window.__marker)' }, 'session-shared3333')
+    const st = String(await call('status', {}, 'session-shared3333')).replace(/\\s*\\n\\s*/g, ' | ')
+    console.log('SHARED_IDLE:' + seen + ' | ' + st)
+    await call('close', {}, 'session-shared3333')
+    process.exit(0)
+  `
+  const r = spawnScenario(code, { PW_BROWSER_SCOPE: 'shared', PW_IDLE_CLOSE_MINUTES: '0.03' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /SHARED_IDLE:S/, 'shared-scope browser must survive the idle threshold untouched')
+  assert.match(r.stdout, /SHARED_IDLE:[^\n]*(?:浏览器在线|Browser online)/, 'shared-scope browser must stay online')
+  console.log('PASS 6c: shared-scope fallback is exempt from the idle reaper')
+}
+
+// ── 7: PW_EXTRA_ARGS — passthrough reaches the launched Chromium ────────────
+{
+  // 参数真的到了浏览器进程：额外给的调试端口上能拿到 /json/version
+  const code =
+    scenarioBootstrap +
+    `
+    await call('open', { url: 'data:text/html,<title>args</title>' }, 'session-args4444')
+    const resp = await fetch('http://127.0.0.1:9444/json/version')
+    const body = await resp.json()
+    console.log('ARGS:' + resp.status + '|' + String(body.Browser || ''))
+    await call('close', {}, 'session-args4444')
+    process.exit(0)
+  `
+  const r = spawnScenario(code, { PW_EXTRA_ARGS: '--remote-debugging-port=9444' })
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /ARGS:200\|\S+/, 'PW_EXTRA_ARGS must reach the Chromium command line (debug port serves /json/version)')
+  console.log('PASS 7: PW_EXTRA_ARGS is passed through to the launched browser')
 }
 
 console.log('All session-isolation tests passed.')
