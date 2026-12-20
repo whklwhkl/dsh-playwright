@@ -5,7 +5,7 @@
 
 DSH (DeepSeek Harness) 浏览器自动化插件：给智能体提供一组 `browser_*` 模型工具，用 Playwright 驱动 Chromium 真实操作网页——打开页面、点击、填表、抓取 DOM、截图。
 
-> **兼容性**：实测支持 [dsh 0.2.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.0-rc.2) 及以上版本（`^0.2.0-rc.2`）。
+> **兼容性**：要求 [dsh 0.3.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) 及以上版本（`^0.3.0-rc.2`）。自 0.6.2 起不再支持 dsh 0.2.x；仍在使用 dsh 0.2.x 请停留在 0.6.1。
 
 - ⚡️ **轻量免服务**：宿主进程内直接加载 `playwright-core`，自建模式下无需任何外部桥接服务或独立端口。
 - 🔀 **按会话天然隔离**：每个会话/子代理懒启动独立的浏览器实例，互不抢页，生命周期随会话销毁自动清理。
