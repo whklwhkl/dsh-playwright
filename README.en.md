@@ -5,7 +5,7 @@
 
 DSH (DeepSeek Harness) browser automation plugin: provides agents with a suite of `browser_*` model tools to drive Chromium via Playwright — open pages, click, fill forms, extract DOM, and take screenshots.
 
-> **Compatibility**: Verified on [dsh 0.2.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.0-rc.2) and above (`^0.2.0-rc.2`).
+> **Compatibility**: Requires [dsh 0.3.0-rc.2](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.2) or later (`^0.3.0-rc.2`). DSH 0.2.x is no longer supported since 0.6.2; stay on 0.6.1 if you still use dsh 0.2.x.
 
 - ⚡️ **Lightweight & Service-Free**: Loads `playwright-core` directly in the host process; no external bridge services or ports needed in launched mode.
 - 🔀 **Native Per-Session Isolation**: Each session / sub-agent lazily starts an isolated browser instance, preventing page conflicts. Resources are cleaned up automatically when the session ends.

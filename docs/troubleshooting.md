@@ -16,7 +16,7 @@
 
 ### 1. DSH 报告插件版本不兼容 (`incompatible-version`)
 - **现象**：在 DSH 插件管理中看到插件被拒绝加载，报 `incompatible-version`。
-- **原因**：DSH 从 0.2.0-rc.2 起引入了插件兼容闸门机制，严格校验插件的 `peerDependencies` 中的 `@deepseek-ai/dsh` 版本。本插件声明了 `@deepseek-ai/dsh: ^0.2.0-rc.2`。如果运行时的 DSH 版本升到了 0.3.x 或其他未被覆盖的主版本，闸门会拦截该插件。
+- **原因**：DSH 从 0.2.0-rc.2 起引入了插件兼容闸门机制，严格校验插件的 `peerDependencies` 中的 `@deepseek-ai/dsh` 版本。本插件声明了 `@deepseek-ai/dsh: ^0.3.0-rc.2`。如果运行时的 DSH 版本不在覆盖范围内（例如 0.2.x，或 0.4.x 及以上的主版本），闸门会拦截该插件。
 - **解决办法**：
   - 更新插件到兼容当前 DSH 的版本；
   - 或者在确认无破坏性 API 变更的前提下，使用 DSH 命令强制放行：
